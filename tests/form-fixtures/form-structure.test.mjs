@@ -32,6 +32,9 @@ const LEAD_SNAPSHOT = {
   company: VALID.company, productNeeded: VALID.product_needed, projectNeeds: VALID.project_needs,
 };
 
+// Verified HTTP 200 Contact Us destination linked from the customer homepage; /contact-us returns 404.
+const CONTACT_URL = "https://www.woodcraftingllc.com/request-a-quote-1";
+
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 beforeEach(resetHarness);
@@ -150,7 +153,13 @@ describe("footer and /privacy page", () => {
       expect(text).toContain(phrase);
     }
     const hrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
-    expect(hrefs).toEqual(["https://www.woodcraftingllc.com/contact-us", "/", "/terms-of-service", "/privacy-policy"]);
+    expect(hrefs).toEqual([CONTACT_URL, "/", "/terms-of-service", "/privacy-policy"]);
+  });
+
+  it("/privacy contact link targets the live first-party Contact Us page, not the 404 /contact-us", async () => {
+    const container = await mountElement(createElement(PrivacyPage));
+    const contact = [...container.querySelectorAll("a")].find((a) => a.textContent === "Wood Crafting's contact page");
+    expect(contact?.getAttribute("href")).toBe(CONTACT_URL);
   });
 });
 

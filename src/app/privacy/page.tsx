@@ -52,7 +52,7 @@ export default function PrivacyPage(): React.ReactElement {
           </section>
           <section>
             <h2 className="mb-3 text-2xl">Contact and updates</h2>
-            <p>We may update this policy by posting a revised version with a new effective date. Questions may be submitted through <a href="https://www.woodcraftingllc.com/contact-us" className={LINK_CLASS}>Wood Crafting&apos;s contact page</a>.</p>
+            <p>We may update this policy by posting a revised version with a new effective date. Questions may be submitted through <a href="https://www.woodcraftingllc.com/request-a-quote-1" className={LINK_CLASS}>Wood Crafting&apos;s contact page</a>.</p>
           </section>
         </div>
 
