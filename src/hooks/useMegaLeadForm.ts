@@ -2,7 +2,7 @@
 
 import { useEffect, useCallback, useRef } from "react";
 import { FORM } from "@/lib/content";
-import { isValidEmail, isValidPhone, normalizeEmail, phoneDigits } from "@/lib/fields";
+import { acceptLeadFields } from "@/lib/formFields";
 
 const CONFIG = {
   CUSTOMER_ID: FORM.customerId,
@@ -130,28 +130,6 @@ const initAttribution = (): Attribution => {
   return attr;
 };
 
-// ─── Email/phone validation (landing-page-forms Hard Rules #4a–4c) ───
-// The canonical rules live in src/lib/fields.ts; the UI and this programmatic
-// boundary share them.
-// Judges the RAW values before any coercion, stripping or formatting: a
-// non-string phone (number, boxed String, array, object, string-like) is
-// rejected by type, never converted. Normalizes in place only once valid.
-const validateContactFields = (formData: Record<string, unknown>): void => {
-  const phone = formData.phone;
-  if (!isValidPhone(phone)) {
-    throw new Error("Phone must be a valid 10-digit US number");
-  }
-  formData.phone = phoneDigits(phone);
-  if (!formData.firstName || !formData.email) {
-    throw new Error("firstName and email are required");
-  }
-  const email = formData.email;
-  if (typeof email !== "string" || !isValidEmail(email)) {
-    throw new Error("Enter a valid email address");
-  }
-  formData.email = normalizeEmail(email);
-};
-
 interface UseMegaLeadFormReturn {
   submit: (formData: Record<string, unknown>) => Promise<SubmissionResponse>;
   isReady: boolean;
@@ -169,9 +147,11 @@ export const useMegaLeadForm = (): UseMegaLeadFormReturn => {
 
   const submit = useCallback(
     async (formData: Record<string, unknown>): Promise<SubmissionResponse> => {
-      // Defense-in-depth: rejects programmatic submits that bypass the UI
-      // before any network call.
-      validateContactFields(formData);
+      // Defense-in-depth: the same declared-field validator as the UI
+      // (src/lib/formFields.ts) rejects programmatic submits before any
+      // network call, then normalizes the seven fields in place, so formData
+      // is the accepted snapshot that is sent.
+      acceptLeadFields(formData);
 
       const attribution = initAttribution();
 

@@ -27,6 +27,11 @@ const PAYLOAD_KEYS = ["customer_id", "site_id", "source_provider", "form_data", 
   "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "gbraid", "wbraid", "fbclid", "fbp", "fbc"];
 const FORM_DATA_KEYS = ["firstName", "lastName", "email", "phone", "company", "productNeeded", "projectNeeds", "smsConsent", "smsConsentText", "sms_consent", "routeSlug"];
 
+const LEAD_SNAPSHOT = {
+  firstName: VALID.first_name, lastName: VALID.last_name, email: VALID.email, phone: "4134123123",
+  company: VALID.company, productNeeded: VALID.product_needed, projectNeeds: VALID.project_needs,
+};
+
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 beforeEach(resetHarness);
@@ -96,12 +101,17 @@ describe.each(PLACEMENTS)("$name form: inventory and attributes", (placement) =>
     });
   });
 
-  it("emits the baseline success-gated envelope once per channel (form_submit)", async () => {
+  it("emits the success-gated envelope once per channel (form_submit); dataLayer keeps the baseline shape", async () => {
     await mountPlacement(placement);
     globalThis.__lead.handler = ACCEPTED;
     await fillForm(placement.prefix);
+    const formId = formOf(placement.prefix).id;
     await clickSubmit(placement.prefix);
-    expect(window.__megaCalls).toEqual([{ event: "form_submit", data: { form_id: placement.prefix, form_route: "/" } }]);
+    // Director amendment 4e004c83: elementId + nested seven-field formData added to MegaTag only.
+    expect(window.__megaCalls).toEqual([{
+      event: "form_submit",
+      data: { form_id: placement.prefix, form_route: "/", elementId: formId, formData: LEAD_SNAPSHOT },
+    }]);
     expect(window.dataLayer).toEqual([{ event: "form_submit", form_id: placement.prefix, form_route: "/" }]);
   });
 

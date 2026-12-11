@@ -5,8 +5,8 @@ import { act, createElement, Fragment } from "react";
 import { Hero } from "@/components/Hero";
 import { FinalCta } from "@/components/FinalCta";
 import {
-  ACCEPTED, PLACEMENTS, VALID, clickSubmit, dataLayerSubmits, domValues, el, fillForm, formOf, isSuccess,
-  jsonResponse, leadRequests, megaCalls, mountElement, mountPlacement, pressKey, resetHarness, submitAlert, submitButton,
+  ACCEPTED, PLACEMENTS, VALID, clickSubmit, counts, dataLayerSubmits, deferred, domValues, el, fillForm, formOf, isSuccess,
+  jsonResponse, leadRequests, megaCalls, mountElement, mountPlacement, pressKey, resetHarness, settle, submitAlert, submitButton,
   totalRealEgress, unmount,
 } from "./harness.mjs";
 
@@ -37,12 +37,6 @@ afterEach(async () => {
 });
 afterAll(() => expect(totalRealEgress()).toBe(0));
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
-}
-const counts = () => [leadRequests().length, megaCalls().length, dataLayerSubmits().length];
 
 describe.each(PLACEMENTS)("$name form: failure, retained values, retry", (placement) => {
   it.each(FAILURES)("%s: inline retryable error, values kept, no events; retry succeeds once", async (_label, failure) => {
@@ -92,12 +86,15 @@ describe.each(PLACEMENTS)("$name form: duplicate guards", (placement) => {
     process.on("unhandledRejection", onUnhandled);
     await fillForm(placement.prefix);
     await clickSubmit(placement.prefix, 2);
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    await settle();
     process.off("unhandledRejection", onUnhandled);
     expect(leadRequests().length).toBe(1);
     expect(isSuccess(container)).toBe(true);
     expect(formOf(placement.prefix)).toBeNull();
-    expect(unhandled).toEqual(["Error: fixture tracker failure"]);
+    // Round 1 let the throw escape as an unhandled rejection; it is now contained,
+    // and the other surface still receives its one event.
+    expect(unhandled).toEqual([]);
+    expect(dataLayerSubmits().length).toBe(1);
   });
 
   it("same-tick repeat clicks send one lead and one event per destination", async () => {

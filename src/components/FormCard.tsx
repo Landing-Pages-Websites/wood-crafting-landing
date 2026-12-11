@@ -3,15 +3,8 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useMegaLeadForm } from "@/hooks/useMegaLeadForm";
-import {
-  EMAIL_ERROR,
-  EMAIL_PATTERN,
-  PHONE_ERROR,
-  PHONE_PATTERN,
-  formatPhone,
-  isValidEmail,
-  isValidPhone,
-} from "@/lib/fields";
+import { EMAIL_ERROR, EMAIL_PATTERN, PHONE_ERROR, PHONE_PATTERN, formatPhone } from "@/lib/fields";
+import { LEAD_FIELDS, type LeadFieldName, leadFieldError, pickLeadFields } from "@/lib/formFields";
 import { BRAND, PRODUCT_OPTIONS } from "@/lib/content";
 import { Icon } from "@/components/icons";
 
@@ -20,15 +13,15 @@ declare global {
     dataLayer?: Record<string, unknown>[];
     // Mega optimizer beacon. Optional so the type is safe when the tag is absent.
     MegaTag?: {
-      trackEvent?: (event: string, data?: Record<string, unknown>) => void;
+      trackEvent?: (event: string, data?: Record<string, unknown>) => unknown;
     };
   }
 }
 
 // ─── Validation (inline per-field, no native tooltips) ───
 
-// Email and phone use the canonical field rules in src/lib/fields.ts, the same
-// functions the hook applies at the programmatic submission boundary. Raw text
+// Every field uses the declared-field validator in src/lib/formFields.ts, the
+// same one the hook applies at the programmatic submission boundary. Raw text
 // is judged as typed; invalid input is never reformatted into a valid number.
 
 // Submit-level failure copy. Retryable, and points to email as the fallback path.
@@ -39,16 +32,9 @@ const SUBMIT_ERROR_MESSAGE =
 // floating, and section CTAs stay unchanged.
 const FORM_SUBMIT_LABEL = "Get Project Pricing & Availability";
 
-// DOM field keys are snake_case; the submitted payload is mapped to camelCase
+// DOM field keys are snake_case; LEAD_FIELDS maps the payload to camelCase
 // so there is never a duplicate (e.g. firstName + first_name) in form_data.
-type FieldKey =
-  | "first_name"
-  | "last_name"
-  | "email"
-  | "phone"
-  | "company"
-  | "product_needed"
-  | "project_needs";
+type FieldKey = LeadFieldName;
 
 interface FormState {
   first_name: string;
@@ -74,44 +60,13 @@ const INITIAL: FormState = {
 
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
-// company + project_needs are required: they self-qualify professional buyers.
-const REQUIRED_ORDER: FieldKey[] = [
-  "first_name",
-  "last_name",
-  "email",
-  "phone",
-  "company",
-  "product_needed",
-  "project_needs",
-];
-
-function validateField(key: FieldKey, value: string): string | undefined {
-  switch (key) {
-    case "first_name":
-      return value.trim() ? undefined : "First name is required.";
-    case "last_name":
-      return value.trim() ? undefined : "Last name is required.";
-    case "email":
-      if (!value.trim()) return "Email address is required.";
-      return isValidEmail(value) ? undefined : EMAIL_ERROR;
-    case "phone":
-      if (!value.trim()) return "Phone number is required.";
-      return isValidPhone(value) ? undefined : PHONE_ERROR;
-    case "company":
-      return value.trim() ? undefined : "Company or organization is required.";
-    case "product_needed":
-      return value ? undefined : "Please select a product line.";
-    case "project_needs":
-      return value.trim()
-        ? undefined
-        : "Please describe your project needs and quantity.";
-  }
-}
+// Every field is required; order follows the declared fields.
+const REQUIRED_ORDER: FieldKey[] = LEAD_FIELDS.map((field) => field.name);
 
 function validateAll(data: FormState): FieldErrors {
   const errors: FieldErrors = {};
   REQUIRED_ORDER.forEach((k) => {
-    const err = validateField(k, data[k]);
+    const err = leadFieldError(k, data[k]);
     if (err) errors[k] = err;
   });
   return errors;
@@ -120,18 +75,12 @@ function validateAll(data: FormState): FieldErrors {
 const SMS_CONSENT_TEXT =
   "I agree to receive customer-care SMS/text messages from Wood Crafting LLC about my project inquiry, quote, order, appointments, reminders, and service updates. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of purchase.";
 
-// camelCase form_data only: no snake_case duplicates.
+// camelCase form_data only: no snake_case duplicates. The seven fields are sent
+// raw; the hook validates them as typed, then normalizes them in place (text
+// trimmed, email domain lowercased, phone to 10 national digits).
 function buildFormData(data: FormState, routeSlug: string | undefined): Record<string, unknown> {
   return {
-    firstName: data.first_name.trim(),
-    lastName: data.last_name.trim(),
-    // Raw email/phone: the hook validates them as typed, then normalizes
-    // (email domain lowercased, phone to 10 national digits).
-    email: data.email,
-    phone: data.phone,
-    company: data.company.trim(),
-    productNeeded: data.product_needed,
-    projectNeeds: data.project_needs.trim(),
+    ...Object.fromEntries(LEAD_FIELDS.map((field) => [field.key, data[field.name]])),
     smsConsent: data.sms_consent,
     smsConsentText: data.sms_consent ? SMS_CONSENT_TEXT : "Not provided",
     // Sole snake_case exception: mandated SMS compat key, always false (no opt-in UI).
@@ -176,6 +125,9 @@ export function FormCard({
   // Synchronous re-entrancy guard: blocks duplicate fires from rapid clicks
   // before React re-renders with the disabled state.
   const inFlightRef = useRef(false);
+  // Unique per instance (idPrefix is "hero" / "quote"); binds the MegaTag
+  // envelope's elementId to the real <form>.
+  const formId = `${idPrefix}-lead-form`;
   const formRef = useRef<HTMLFormElement>(null);
   const fieldRefs = useRef<Partial<Record<FieldKey, HTMLElement | null>>>({});
 
@@ -187,7 +139,7 @@ export function FormCard({
       if (!(k in prev)) return prev;
       const key = k as FieldKey;
       if (!prev[key]) return prev;
-      const err = validateField(key, v);
+      const err = leadFieldError(key, v);
       if (err) return prev;
       const next = { ...prev };
       delete next[key];
@@ -197,7 +149,7 @@ export function FormCard({
 
   const markTouched = (k: FieldKey, currentValue: string) => {
     setTouched((t) => ({ ...t, [k]: true }));
-    const err = validateField(k, currentValue);
+    const err = leadFieldError(k, currentValue);
     setErrors((prev) => {
       const next = { ...prev };
       if (err) next[k] = err;
@@ -207,22 +159,31 @@ export function FormCard({
   };
 
   // Success-gated conversion signal, emitted exactly once after a confirmed
-  // {ok:true} lead. Both channels use the canonical "form_submit" event name:
+  // {ok:true} lead. Both channels keep the existing "form_submit" event name:
   // the Mega optimizer beacon (MegaTag) and the GTM (GTM-PQBFMM3K) dataLayer.
   // Because this fires only from doSubmit()'s success branch — never from a
   // native/synthetic submit event — no empty click or duplicate can beacon.
-  const fireTracking = () => {
+  // MegaTag also gets the form's elementId and the accepted seven business
+  // fields; the dataLayer object keeps its existing shape and carries no
+  // field values.
+  const fireTracking = (leadFields: Record<string, unknown>) => {
     if (typeof window === "undefined") return;
     const route = routeSlug || window.location.pathname;
-    window.MegaTag?.trackEvent?.("form_submit", {
-      form_id: idPrefix,
-      form_route: route,
-    });
-    window.dataLayer = window.dataLayer || [];
-    window.dataLayer.push({
-      event: "form_submit",
-      form_id: idPrefix,
-      form_route: route,
+    sendContained(() =>
+      window.MegaTag?.trackEvent?.("form_submit", {
+        form_id: idPrefix,
+        form_route: route,
+        elementId: formId,
+        formData: leadFields,
+      })
+    );
+    sendContained(() => {
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({
+        event: "form_submit",
+        form_id: idPrefix,
+        form_route: route,
+      });
     });
   };
 
@@ -232,15 +193,7 @@ export function FormCard({
     const allErrors = validateAll(data);
     if (Object.keys(allErrors).length > 0) {
       setErrors(allErrors);
-      setTouched({
-        first_name: true,
-        last_name: true,
-        email: true,
-        phone: true,
-        company: true,
-        product_needed: true,
-        project_needs: true,
-      });
+      setTouched(Object.fromEntries(REQUIRED_ORDER.map((k) => [k, true])));
     }
     return allErrors;
   };
@@ -284,6 +237,8 @@ export function FormCard({
   // select keep their own Enter behaviour, so this only catches text inputs.
   const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
     if (e.key !== "Enter") return;
+    // IME composition: this Enter confirms the composed text, not the form.
+    if (e.nativeEvent.isComposing) return;
     if ((e.target as HTMLElement).tagName !== "INPUT") return;
     e.preventDefault();
     handleValidateAndSubmit();
@@ -308,9 +263,12 @@ export function FormCard({
     inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
+    // The hook normalizes this object in place: once accepted, it is the
+    // snapshot that was sent, reused below for the MegaTag envelope.
+    const submission = buildFormData(data, routeSlug);
     let confirmed = false;
     try {
-      const res = await submit(buildFormData(data, routeSlug));
+      const res = await submit(submission);
       // A 2xx with a body that isn't {ok:true} is still a dropped lead.
       confirmed = res?.ok === true;
       if (!confirmed) throw new Error("Submission not confirmed by server.");
@@ -331,7 +289,7 @@ export function FormCard({
     // never reopen the form for a duplicate. The single canonical conversion
     // signal fires only here; no native/synthetic submit event is dispatched.
     setSubmitted(true);
-    fireTracking();
+    fireTracking(pickLeadFields(submission));
   };
 
   const cardBase = `bg-white rounded-2xl border ${
@@ -364,6 +322,7 @@ export function FormCard({
 
   return (
     <form
+      id={formId}
       ref={formRef}
       onSubmit={handleNativeSubmit}
       onKeyDown={handleFormKeyDown}
@@ -615,6 +574,17 @@ export function FormCard({
       </p>
     </form>
   );
+}
+
+// Runs one conversion surface so neither a synchronous throw nor a rejected
+// promise escapes: a confirmed lead stays confirmed, and one failing surface
+// never suppresses the other. No retry or extra signal is sent.
+function sendContained(send: () => unknown): void {
+  try {
+    Promise.resolve(send()).catch(() => undefined);
+  } catch {
+    // Contained by design; see above.
+  }
 }
 
 function ChevronDown() {

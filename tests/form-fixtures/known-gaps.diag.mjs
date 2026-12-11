@@ -1,7 +1,10 @@
-// DIAGNOSTIC — inherited gaps referred to the director (Atlas comment
-// 0654b675-09eb-5ef2-847a-b959ae83132c), NOT fixed in this round. Each test
-// asserts the canonical expectation on an otherwise-valid form, so it FAILS
-// while the gap remains. Run separately:
+// HISTORICAL DIAGNOSTIC, kept unchanged in its assertions. In round 1 (8abff87)
+// these inherited gaps were referred to the director (Atlas comment
+// 0654b675-09eb-5ef2-847a-b959ae83132c) and this file failed 12/12 on the gap
+// assertions (task evidence/fixtures-diagnostics-final.log). Director comment
+// 4e004c83-c4d0-41db-8595-c94a226ecdaf authorized the fixes, so each test now
+// asserts a fixed gap and is expected to PASS. amendments.test.mjs holds the
+// full positive regressions. Run separately:
 //   FIXTURE_INCLUDE='tests/form-fixtures/*.diag.mjs' vitest run --config tests/form-fixtures/vitest.config.mjs
 import { act } from "react";
 import {
@@ -21,7 +24,7 @@ beforeEach(resetHarness);
 afterEach(unmount);
 afterAll(() => precondition(totalRealEgress() === 0, "zero egress attempts"));
 
-describe.each(PLACEMENTS)("$name form: inherited gaps (expected to FAIL until ruled)", (placement) => {
+describe.each(PLACEMENTS)("$name form: formerly inherited gaps (fixed by amendment 4e004c83)", (placement) => {
   it("Forms 6: Enter during IME composition must not submit", async () => {
     await mountPlacement(placement);
     globalThis.__lead.handler = ACCEPTED;

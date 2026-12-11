@@ -19,7 +19,8 @@ delivery or conversion proof.
 
 `egress-guard.mjs` runs before any test file or page code. It replaces `fetch` (only the
 lead endpoint answers, from a per-test mock), denies XHR/WebSocket/EventSource/`window.open`,
-stubs `sendBeacon`, and records any off-origin resource URL. JSDOM runs without
+stubs `sendBeacon`, denies Worker/SharedWorker and host-level Node sockets (http, https, net, tls,
+dgram, dns), and records any off-origin resource URL. JSDOM runs without
 `resources: "usable"`, so nothing is ever loaded. No tracker script is loaded: `MegaTag` and
 `dataLayer` are local stubs. Every suite asserts zero egress attempts. Identities are synthetic
 (`Test MEGA QA`, `qatest+fixture@gomega.ai`, `AUTOMATED_QA_TEST`). Numbers are fixture-only.
@@ -32,17 +33,42 @@ then from the repo root:
 ```sh
 FIXTURE_CACHE_DIR=<outside-repo> <tools>/node_modules/.bin/vitest run --config tests/form-fixtures/vitest.config.mjs
 FIXTURE_CACHE_DIR=<outside-repo> FIXTURE_INCLUDE='tests/form-fixtures/*.diag.mjs' <tools>/node_modules/.bin/vitest run --config tests/form-fixtures/vitest.config.mjs
+OPTIMIZER_ARTIFACT=<inspected optimizer bytes> FIXTURE_EVIDENCE_DIR=<outside-repo> FIXTURE_CACHE_DIR=<outside-repo> \
+  FIXTURE_INCLUDE='tests/form-fixtures/*.wire.mjs' <tools>/node_modules/.bin/vitest run --config tests/form-fixtures/vitest.config.mjs
 ```
 
 Files are `.mjs` so the Next.js typecheck never includes them. Reports belong outside the repo.
 
-## Known inherited gaps (`known-gaps.diag.mjs`)
+## Director amendment 4e004c83 (round 2)
 
-These are referred to the director and not fixed in this round. Each diagnostic asserts the
-canonical expectation, so it **fails while the gap remains**:
+Director comment 4e004c83-c4d0-41db-8595-c94a226ecdaf authorized fixing the three gaps that
+round 1 referred. `amendments.test.mjs` and `hook-boundary.test.mjs` hold the positive regressions:
 
-- Forms 6: Enter during IME composition (`isComposing`) is intercepted and submits.
-- Forms 6 / Tracking: the MegaTag envelope lacks `elementId` and nested `formData`.
-- Forms 4c: there is no 200-character limit on the other text fields, and no declared-option check on the select.
+- IME: an Enter with `isComposing` makes no attempt and no event; ordinary Enter still submits;
+  textarea/select/button/link keep their native behaviour.
+- Declared fields (`src/lib/formFields.ts`, shared by FormCard and the hook): the four free-text
+  fields are accepted at 200 characters and rejected at 201 or whitespace-only (never truncated);
+  the product must exactly equal a `PRODUCT_OPTIONS` entry. The hook rejects non-strings without
+  coercion, then normalizes the seven fields in place (the accepted snapshot that is sent).
+- Envelope: each `<form>` has a unique id (`hero-lead-form`, `quote-lead-form`). The success-only
+  MegaTag `form_submit` carries `elementId` and the accepted seven-field `formData`; dataLayer keeps
+  `{event, form_id, form_route}`. A throwing or rejecting surface is contained: the lead stays
+  confirmed and latched, and the other surface still fires once.
 
-A failed precondition throws `PRECONDITION FAILED (not the gap)`, which separates it from a real gap failure.
+### Wire proof (`*.wire.mjs`)
+
+These suites evaluate the REAL inspected optimizer bytes (`OPTIMIZER_ARTIFACT`, SHA-256
+`0e5b9702572a164db76bb460d665cdcd970616aea71bc1d29ff0e0c4ccbb00ca`, 69,274 bytes, checked before
+evaluation) in the JSDOM realm, after `egress-guard.mjs` has denied every transport, including
+host-level Node sockets. They use a dummy site key and analytics-only mode with no vendor IDs. The SDK's events
+endpoint is answered only by a local recorder, and its JSON bodies are decoded. In these bytes the form
+identity serializes at `clickData.elementId` and the business fields at ROOT `formData` (root
+`formId` stays null; caller `form_id`/`form_route` are not forwarded). `optimizer-ready` loads the SDK
+before mounting; `optimizer-late` loads it during a pending lead response, and also covers the case
+where no SDK is present at success. This is serialization evidence, never delivery.
+
+## Formerly inherited gaps (`known-gaps.diag.mjs`)
+
+Round 1 kept this as a diagnostic that failed 12/12 while the gaps remained. It is retained
+unchanged in its assertions as history, and now passes. A failed precondition throws
+`PRECONDITION FAILED (not the gap)`.
