@@ -1,11 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import {
-  useMegaLeadForm,
-  EMAIL_PATTERN,
-  isValidEmail,
-} from "@/hooks/useMegaLeadForm";
+import Link from "next/link";
+import { useMegaLeadForm } from "@/hooks/useMegaLeadForm";
+import { EMAIL_ERROR, EMAIL_PATTERN, PHONE_ERROR, PHONE_PATTERN, formatPhone } from "@/lib/fields";
+import { LEAD_FIELDS, type LeadFieldName, leadFieldError, pickLeadFields } from "@/lib/formFields";
 import { BRAND, PRODUCT_OPTIONS } from "@/lib/content";
 import { Icon } from "@/components/icons";
 
@@ -14,22 +13,16 @@ declare global {
     dataLayer?: Record<string, unknown>[];
     // Mega optimizer beacon. Optional so the type is safe when the tag is absent.
     MegaTag?: {
-      trackEvent?: (event: string, data?: Record<string, unknown>) => void;
+      trackEvent?: (event: string, data?: Record<string, unknown>) => unknown;
     };
   }
 }
 
 // ─── Validation (inline per-field, no native tooltips) ───
 
-// Email uses the canonical fleet regex (isValidEmail) exported by the hook so
-// the UI and the hook-level defense share one source of truth.
-
-// NANP: area code & exchange each start 2-9 and may not be an N11.
-const NANP_RE = /^[2-9](?!11)\d{2}[2-9](?!11)\d{2}\d{4}$/;
-
-// Canonical formatted-phone pattern for the HTML5 <input pattern={...}> attr:
-// matches the (XXX) XXX-XXXX shape produced by formatPhone().
-const PHONE_PATTERN = "\\(\\d{3}\\) \\d{3}-\\d{4}";
+// Every field uses the declared-field validator in src/lib/formFields.ts, the
+// same one the hook applies at the programmatic submission boundary. Raw text
+// is judged as typed; invalid input is never reformatted into a valid number.
 
 // Submit-level failure copy. Retryable, and points to email as the fallback path.
 const SUBMIT_ERROR_MESSAGE =
@@ -39,16 +32,9 @@ const SUBMIT_ERROR_MESSAGE =
 // floating, and section CTAs stay unchanged.
 const FORM_SUBMIT_LABEL = "Get Project Pricing & Availability";
 
-// DOM field keys are snake_case; the submitted payload is mapped to camelCase
+// DOM field keys are snake_case; LEAD_FIELDS maps the payload to camelCase
 // so there is never a duplicate (e.g. firstName + first_name) in form_data.
-type FieldKey =
-  | "first_name"
-  | "last_name"
-  | "email"
-  | "phone"
-  | "company"
-  | "product_needed"
-  | "project_needs";
+type FieldKey = LeadFieldName;
 
 interface FormState {
   first_name: string;
@@ -74,62 +60,35 @@ const INITIAL: FormState = {
 
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
-// company + project_needs are required: they self-qualify professional buyers.
-const REQUIRED_ORDER: FieldKey[] = [
-  "first_name",
-  "last_name",
-  "email",
-  "phone",
-  "company",
-  "product_needed",
-  "project_needs",
-];
-
-function validateField(key: FieldKey, value: string): string | undefined {
-  switch (key) {
-    case "first_name":
-      return value.trim() ? undefined : "First name is required.";
-    case "last_name":
-      return value.trim() ? undefined : "Last name is required.";
-    case "email": {
-      const v = value.trim();
-      if (!v) return "Email address is required.";
-      if (!isValidEmail(v)) return "Please enter a valid email address.";
-      return undefined;
-    }
-    case "phone": {
-      const digits = value.replace(/\D/g, "");
-      if (!digits) return "Phone number is required.";
-      if (digits.length !== 10) return "Please enter a valid 10-digit phone number.";
-      if (!NANP_RE.test(digits)) return "Please enter a valid US phone number.";
-      return undefined;
-    }
-    case "company":
-      return value.trim() ? undefined : "Company or organization is required.";
-    case "product_needed":
-      return value ? undefined : "Please select a product line.";
-    case "project_needs":
-      return value.trim()
-        ? undefined
-        : "Please describe your project needs and quantity.";
-  }
-}
+// Every field is required; order follows the declared fields.
+const REQUIRED_ORDER: FieldKey[] = LEAD_FIELDS.map((field) => field.name);
 
 function validateAll(data: FormState): FieldErrors {
   const errors: FieldErrors = {};
   REQUIRED_ORDER.forEach((k) => {
-    const err = validateField(k, data[k]);
+    const err = leadFieldError(k, data[k]);
     if (err) errors[k] = err;
   });
   return errors;
 }
 
-function formatPhone(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 10);
-  if (!digits) return "";
-  if (digits.length <= 3) return `(${digits}`;
-  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
-  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+const SMS_CONSENT_TEXT =
+  "I agree to receive customer-care SMS/text messages from Wood Crafting LLC about my project inquiry, quote, order, appointments, reminders, and service updates. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of purchase.";
+
+// camelCase form_data only: no snake_case duplicates. The seven fields are sent
+// raw; the hook validates them as typed, then normalizes them in place (text
+// trimmed, email domain lowercased, phone to 10 national digits).
+function buildFormData(data: FormState, routeSlug: string | undefined): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(LEAD_FIELDS.map((field) => [field.key, data[field.name]])),
+    smsConsent: data.sms_consent,
+    smsConsentText: data.sms_consent ? SMS_CONSENT_TEXT : "Not provided",
+    // Sole snake_case exception: mandated SMS compat key, always false (no opt-in UI).
+    sms_consent: false,
+    routeSlug:
+      routeSlug ||
+      (typeof window !== "undefined" ? window.location.pathname : "/"),
+  };
 }
 
 interface FormCardProps {
@@ -153,7 +112,7 @@ export function FormCard({
   routeSlug,
   thankYouBody = "Thanks, your project inquiry is in. A member of the Wood Crafting team will review your scope and follow up directly to talk species, processing, and volume.",
   onDark = false,
-}: FormCardProps) {
+}: FormCardProps): React.ReactElement {
   const { submit } = useMegaLeadForm();
 
   const [data, setData] = useState<FormState>(INITIAL);
@@ -166,6 +125,9 @@ export function FormCard({
   // Synchronous re-entrancy guard: blocks duplicate fires from rapid clicks
   // before React re-renders with the disabled state.
   const inFlightRef = useRef(false);
+  // Unique per instance (idPrefix is "hero" / "quote"); binds the MegaTag
+  // envelope's elementId to the real <form>.
+  const formId = `${idPrefix}-lead-form`;
   const formRef = useRef<HTMLFormElement>(null);
   const fieldRefs = useRef<Partial<Record<FieldKey, HTMLElement | null>>>({});
 
@@ -177,7 +139,7 @@ export function FormCard({
       if (!(k in prev)) return prev;
       const key = k as FieldKey;
       if (!prev[key]) return prev;
-      const err = validateField(key, v);
+      const err = leadFieldError(key, v);
       if (err) return prev;
       const next = { ...prev };
       delete next[key];
@@ -187,7 +149,7 @@ export function FormCard({
 
   const markTouched = (k: FieldKey, currentValue: string) => {
     setTouched((t) => ({ ...t, [k]: true }));
-    const err = validateField(k, currentValue);
+    const err = leadFieldError(k, currentValue);
     setErrors((prev) => {
       const next = { ...prev };
       if (err) next[k] = err;
@@ -197,22 +159,31 @@ export function FormCard({
   };
 
   // Success-gated conversion signal, emitted exactly once after a confirmed
-  // {ok:true} lead. Both channels use the canonical "form_submit" event name:
+  // {ok:true} lead. Both channels keep the existing "form_submit" event name:
   // the Mega optimizer beacon (MegaTag) and the GTM (GTM-PQBFMM3K) dataLayer.
   // Because this fires only from doSubmit()'s success branch — never from a
   // native/synthetic submit event — no empty click or duplicate can beacon.
-  const fireTracking = () => {
+  // MegaTag also gets the form's elementId and the accepted seven business
+  // fields; the dataLayer object keeps its existing shape and carries no
+  // field values.
+  const fireTracking = (leadFields: Record<string, unknown>) => {
     if (typeof window === "undefined") return;
     const route = routeSlug || window.location.pathname;
-    window.MegaTag?.trackEvent?.("form_submit", {
-      form_id: idPrefix,
-      form_route: route,
-    });
-    window.dataLayer = window.dataLayer || [];
-    window.dataLayer.push({
-      event: "form_submit",
-      form_id: idPrefix,
-      form_route: route,
+    sendContained(() =>
+      window.MegaTag?.trackEvent?.("form_submit", {
+        form_id: idPrefix,
+        form_route: route,
+        elementId: formId,
+        formData: leadFields,
+      })
+    );
+    sendContained(() => {
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({
+        event: "form_submit",
+        form_id: idPrefix,
+        form_route: route,
+      });
     });
   };
 
@@ -222,15 +193,7 @@ export function FormCard({
     const allErrors = validateAll(data);
     if (Object.keys(allErrors).length > 0) {
       setErrors(allErrors);
-      setTouched({
-        first_name: true,
-        last_name: true,
-        email: true,
-        phone: true,
-        company: true,
-        product_needed: true,
-        project_needs: true,
-      });
+      setTouched(Object.fromEntries(REQUIRED_ORDER.map((k) => [k, true])));
     }
     return allErrors;
   };
@@ -274,6 +237,8 @@ export function FormCard({
   // select keep their own Enter behaviour, so this only catches text inputs.
   const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
     if (e.key !== "Enter") return;
+    // IME composition: this Enter confirms the composed text, not the form.
+    if (e.nativeEvent.isComposing) return;
     if ((e.target as HTMLElement).tagName !== "INPUT") return;
     e.preventDefault();
     handleValidateAndSubmit();
@@ -298,46 +263,33 @@ export function FormCard({
     inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
+    // The hook normalizes this object in place: once accepted, it is the
+    // snapshot that was sent, reused below for the MegaTag envelope.
+    const submission = buildFormData(data, routeSlug);
+    let confirmed = false;
     try {
-      // camelCase form_data only: no snake_case duplicates.
-      const res = await submit({
-        firstName: data.first_name.trim(),
-        lastName: data.last_name.trim(),
-        email: data.email.trim(),
-        phone: data.phone.replace(/\D/g, ""),
-        company: data.company.trim(),
-        productNeeded: data.product_needed,
-        projectNeeds: data.project_needs.trim(),
-        smsConsent: data.sms_consent,
-        smsConsentText: data.sms_consent
-          ? "I agree to receive customer-care SMS/text messages from Wood Crafting LLC about my project inquiry, quote, order, appointments, reminders, and service updates. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of purchase."
-          : "Not provided",
-        // Sole snake_case exception: mandated SMS compat key, always false (no opt-in UI).
-        sms_consent: false,
-        routeSlug:
-          routeSlug ||
-          (typeof window !== "undefined" ? window.location.pathname : "/"),
-      });
-      // A 2xx with a body that isn't {ok:true} is still a dropped lead. Only
-      // confirmed success fires conversions and shows the thank-you card.
-      if (res?.ok !== true) {
-        throw new Error("Submission not confirmed by server.");
-      }
-      // Fire the single canonical conversion signal only after confirmed
-      // {ok:true}. No native/synthetic submit event is dispatched, so the
-      // optimizer never auto-detects a duplicate conversion.
-      fireTracking();
-      setSubmitted(true);
+      const res = await submit(submission);
+      // A 2xx with a body that isn't {ok:true} is still a dropped lead.
+      confirmed = res?.ok === true;
+      if (!confirmed) throw new Error("Submission not confirmed by server.");
     } catch (err) {
       console.error("Form submission error:", err);
-      // The visitor is fine, but the LEAD would be dropped: surface a retryable
-      // error and fire NO tracking so we never bill a phantom conversion.
+      // The visitor is fine, but the LEAD would be dropped: keep every value,
+      // surface a retryable error and fire NO tracking so we never bill a
+      // phantom conversion. Releasing the latch on failure only lets the
+      // visitor retry.
+      inFlightRef.current = false;
       setSubmitError(SUBMIT_ERROR_MESSAGE);
     } finally {
-      // Do NOT reset inFlightRef: one confirmed-or-attempted submission per page
-      // instance (Hard Rule #7) so no duplicate lead or conversion can fire.
       setSubmitting(false);
     }
+    if (!confirmed) return;
+    // Confirmed lead: the latch stays set (one lead per instance), and the
+    // thank-you card is committed before tracking, so a throwing tracker can
+    // never reopen the form for a duplicate. The single canonical conversion
+    // signal fires only here; no native/synthetic submit event is dispatched.
+    setSubmitted(true);
+    fireTracking(pickLeadFields(submission));
   };
 
   const cardBase = `bg-white rounded-2xl border ${
@@ -370,6 +322,7 @@ export function FormCard({
 
   return (
     <form
+      id={formId}
       ref={formRef}
       onSubmit={handleNativeSubmit}
       onKeyDown={handleFormKeyDown}
@@ -449,7 +402,7 @@ export function FormCard({
           type="email"
           required
           pattern={EMAIL_PATTERN}
-          title="Enter a valid email address (e.g. you@company.com)"
+          title={EMAIL_ERROR}
           autoComplete="email"
           placeholder="Work email"
           value={data.email}
@@ -475,10 +428,10 @@ export function FormCard({
           id={`${idPrefix}-phone`}
           name="phone"
           type="tel"
-          inputMode="numeric"
+          inputMode="tel"
           required
           pattern={PHONE_PATTERN}
-          title="Enter a valid 10-digit US phone number, e.g. (555) 123-4567"
+          title={PHONE_ERROR}
           autoComplete="tel"
           placeholder="Phone (10 digits)"
           value={data.phone}
@@ -610,10 +563,28 @@ export function FormCard({
       </button>
 
       <p className="text-center text-xs leading-relaxed text-[var(--color-muted)]">
-        No spam: we only use your details to scope and quote your project.
+        See how we handle your information in our{" "}
+        <Link
+          href="/privacy"
+          className="inline-block rounded-sm py-1 font-semibold text-[var(--color-text)] underline underline-offset-2 transition-colors hover:text-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2"
+        >
+          Privacy Policy
+        </Link>
+        .
       </p>
     </form>
   );
+}
+
+// Runs one conversion surface so neither a synchronous throw nor a rejected
+// promise escapes: a confirmed lead stays confirmed, and one failing surface
+// never suppresses the other. No retry or extra signal is sent.
+function sendContained(send: () => unknown): void {
+  try {
+    Promise.resolve(send()).catch(() => undefined);
+  } catch {
+    // Contained by design; see above.
+  }
 }
 
 function ChevronDown() {

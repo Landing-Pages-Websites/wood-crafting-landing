@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { BRAND, CURRENT_YEAR, NAP } from "@/lib/content";
 import { Icon } from "@/components/icons";
 
@@ -58,7 +59,15 @@ export function SiteFooter(): React.ReactElement {
         </div>
 
         <div className="mt-12 flex flex-col gap-3 border-t border-white/10 pt-6 text-xs sm:flex-row sm:items-center sm:justify-between">
-          <p>© {CURRENT_YEAR} {BRAND.legalName}. All rights reserved.</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <p>© {CURRENT_YEAR} {BRAND.legalName}. All rights reserved.</p>
+            <Link
+              href="/privacy"
+              className="inline-block rounded-sm py-1 underline underline-offset-2 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-charcoal-deep)]"
+            >
+              Privacy Policy
+            </Link>
+          </div>
           <p className="text-white/45">100% reclaimed material · Locally salvaged</p>
         </div>
       </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useCallback, useRef } from "react";
 import { FORM } from "@/lib/content";
+import { acceptLeadFields } from "@/lib/formFields";
 
 const CONFIG = {
   CUSTOMER_ID: FORM.customerId,
@@ -129,16 +130,6 @@ const initAttribution = (): Attribution => {
   return attr;
 };
 
-// ─── Email validation — RFC-5322-lite (landing-page-forms Hard Rule #4b) ───
-// EMAIL_PATTERN is un-anchored for HTML5 <input pattern={...}> (the browser
-// applies its own ^…$ anchors and rejects a literal ^/$ in the attribute).
-// EMAIL_REGEX is anchored for JS-side isValidEmail() checks.
-export const EMAIL_PATTERN =
-  "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}";
-export const EMAIL_REGEX = new RegExp(`^${EMAIL_PATTERN}$`);
-export const isValidEmail = (value: unknown): boolean =>
-  typeof value === "string" && EMAIL_REGEX.test(value.trim());
-
 interface UseMegaLeadFormReturn {
   submit: (formData: Record<string, unknown>) => Promise<SubmissionResponse>;
   isReady: boolean;
@@ -156,27 +147,11 @@ export const useMegaLeadForm = (): UseMegaLeadFormReturn => {
 
   const submit = useCallback(
     async (formData: Record<string, unknown>): Promise<SubmissionResponse> => {
-      // Defense-in-depth validation. NANP_RE mirrors the UI rule in
-      // FormCard.tsx: area code & exchange each start 2-9 and may not be N11.
-      const NANP_RE = /^[2-9](?!11)\d{2}[2-9](?!11)\d{2}\d{4}$/;
-      if (formData.phone) {
-        const digits = String(formData.phone).replace(/\D/g, "");
-        if (digits.length !== 10) {
-          throw new Error("Phone must be exactly 10 digits");
-        }
-        if (!NANP_RE.test(digits)) {
-          throw new Error("Phone must be a valid 10-digit US number");
-        }
-        formData.phone = digits;
-      }
-      if (!formData.firstName || !formData.email) {
-        throw new Error("firstName and email are required");
-      }
-      // Reject invalid email before any network call (defense in depth: catches
-      // programmatic submits that bypass the UI-level pattern check).
-      if (!isValidEmail(formData.email)) {
-        throw new Error("Enter a valid email address");
-      }
+      // Defense-in-depth: the same declared-field validator as the UI
+      // (src/lib/formFields.ts) rejects programmatic submits before any
+      // network call, then normalizes the seven fields in place, so formData
+      // is the accepted snapshot that is sent.
+      acceptLeadFields(formData);
 
       const attribution = initAttribution();
 
