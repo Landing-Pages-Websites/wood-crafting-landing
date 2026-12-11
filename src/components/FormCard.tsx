@@ -1,11 +1,17 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
+import { useMegaLeadForm } from "@/hooks/useMegaLeadForm";
 import {
-  useMegaLeadForm,
+  EMAIL_ERROR,
   EMAIL_PATTERN,
+  PHONE_ERROR,
+  PHONE_PATTERN,
+  formatPhone,
   isValidEmail,
-} from "@/hooks/useMegaLeadForm";
+  isValidPhone,
+} from "@/lib/fields";
 import { BRAND, PRODUCT_OPTIONS } from "@/lib/content";
 import { Icon } from "@/components/icons";
 
@@ -21,15 +27,9 @@ declare global {
 
 // ─── Validation (inline per-field, no native tooltips) ───
 
-// Email uses the canonical fleet regex (isValidEmail) exported by the hook so
-// the UI and the hook-level defense share one source of truth.
-
-// NANP: area code & exchange each start 2-9 and may not be an N11.
-const NANP_RE = /^[2-9](?!11)\d{2}[2-9](?!11)\d{2}\d{4}$/;
-
-// Canonical formatted-phone pattern for the HTML5 <input pattern={...}> attr:
-// matches the (XXX) XXX-XXXX shape produced by formatPhone().
-const PHONE_PATTERN = "\\(\\d{3}\\) \\d{3}-\\d{4}";
+// Email and phone use the canonical field rules in src/lib/fields.ts, the same
+// functions the hook applies at the programmatic submission boundary. Raw text
+// is judged as typed; invalid input is never reformatted into a valid number.
 
 // Submit-level failure copy. Retryable, and points to email as the fallback path.
 const SUBMIT_ERROR_MESSAGE =
@@ -91,19 +91,12 @@ function validateField(key: FieldKey, value: string): string | undefined {
       return value.trim() ? undefined : "First name is required.";
     case "last_name":
       return value.trim() ? undefined : "Last name is required.";
-    case "email": {
-      const v = value.trim();
-      if (!v) return "Email address is required.";
-      if (!isValidEmail(v)) return "Please enter a valid email address.";
-      return undefined;
-    }
-    case "phone": {
-      const digits = value.replace(/\D/g, "");
-      if (!digits) return "Phone number is required.";
-      if (digits.length !== 10) return "Please enter a valid 10-digit phone number.";
-      if (!NANP_RE.test(digits)) return "Please enter a valid US phone number.";
-      return undefined;
-    }
+    case "email":
+      if (!value.trim()) return "Email address is required.";
+      return isValidEmail(value) ? undefined : EMAIL_ERROR;
+    case "phone":
+      if (!value.trim()) return "Phone number is required.";
+      return isValidPhone(value) ? undefined : PHONE_ERROR;
     case "company":
       return value.trim() ? undefined : "Company or organization is required.";
     case "product_needed":
@@ -124,12 +117,29 @@ function validateAll(data: FormState): FieldErrors {
   return errors;
 }
 
-function formatPhone(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 10);
-  if (!digits) return "";
-  if (digits.length <= 3) return `(${digits}`;
-  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
-  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+const SMS_CONSENT_TEXT =
+  "I agree to receive customer-care SMS/text messages from Wood Crafting LLC about my project inquiry, quote, order, appointments, reminders, and service updates. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of purchase.";
+
+// camelCase form_data only: no snake_case duplicates.
+function buildFormData(data: FormState, routeSlug: string | undefined): Record<string, unknown> {
+  return {
+    firstName: data.first_name.trim(),
+    lastName: data.last_name.trim(),
+    // Raw email/phone: the hook validates them as typed, then normalizes
+    // (email domain lowercased, phone to 10 national digits).
+    email: data.email,
+    phone: data.phone,
+    company: data.company.trim(),
+    productNeeded: data.product_needed,
+    projectNeeds: data.project_needs.trim(),
+    smsConsent: data.sms_consent,
+    smsConsentText: data.sms_consent ? SMS_CONSENT_TEXT : "Not provided",
+    // Sole snake_case exception: mandated SMS compat key, always false (no opt-in UI).
+    sms_consent: false,
+    routeSlug:
+      routeSlug ||
+      (typeof window !== "undefined" ? window.location.pathname : "/"),
+  };
 }
 
 interface FormCardProps {
@@ -153,7 +163,7 @@ export function FormCard({
   routeSlug,
   thankYouBody = "Thanks, your project inquiry is in. A member of the Wood Crafting team will review your scope and follow up directly to talk species, processing, and volume.",
   onDark = false,
-}: FormCardProps) {
+}: FormCardProps): React.ReactElement {
   const { submit } = useMegaLeadForm();
 
   const [data, setData] = useState<FormState>(INITIAL);
@@ -298,46 +308,30 @@ export function FormCard({
     inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
+    let confirmed = false;
     try {
-      // camelCase form_data only: no snake_case duplicates.
-      const res = await submit({
-        firstName: data.first_name.trim(),
-        lastName: data.last_name.trim(),
-        email: data.email.trim(),
-        phone: data.phone.replace(/\D/g, ""),
-        company: data.company.trim(),
-        productNeeded: data.product_needed,
-        projectNeeds: data.project_needs.trim(),
-        smsConsent: data.sms_consent,
-        smsConsentText: data.sms_consent
-          ? "I agree to receive customer-care SMS/text messages from Wood Crafting LLC about my project inquiry, quote, order, appointments, reminders, and service updates. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of purchase."
-          : "Not provided",
-        // Sole snake_case exception: mandated SMS compat key, always false (no opt-in UI).
-        sms_consent: false,
-        routeSlug:
-          routeSlug ||
-          (typeof window !== "undefined" ? window.location.pathname : "/"),
-      });
-      // A 2xx with a body that isn't {ok:true} is still a dropped lead. Only
-      // confirmed success fires conversions and shows the thank-you card.
-      if (res?.ok !== true) {
-        throw new Error("Submission not confirmed by server.");
-      }
-      // Fire the single canonical conversion signal only after confirmed
-      // {ok:true}. No native/synthetic submit event is dispatched, so the
-      // optimizer never auto-detects a duplicate conversion.
-      fireTracking();
-      setSubmitted(true);
+      const res = await submit(buildFormData(data, routeSlug));
+      // A 2xx with a body that isn't {ok:true} is still a dropped lead.
+      confirmed = res?.ok === true;
+      if (!confirmed) throw new Error("Submission not confirmed by server.");
     } catch (err) {
       console.error("Form submission error:", err);
-      // The visitor is fine, but the LEAD would be dropped: surface a retryable
-      // error and fire NO tracking so we never bill a phantom conversion.
+      // The visitor is fine, but the LEAD would be dropped: keep every value,
+      // surface a retryable error and fire NO tracking so we never bill a
+      // phantom conversion. Releasing the latch on failure only lets the
+      // visitor retry.
+      inFlightRef.current = false;
       setSubmitError(SUBMIT_ERROR_MESSAGE);
     } finally {
-      // Do NOT reset inFlightRef: one confirmed-or-attempted submission per page
-      // instance (Hard Rule #7) so no duplicate lead or conversion can fire.
       setSubmitting(false);
     }
+    if (!confirmed) return;
+    // Confirmed lead: the latch stays set (one lead per instance), and the
+    // thank-you card is committed before tracking, so a throwing tracker can
+    // never reopen the form for a duplicate. The single canonical conversion
+    // signal fires only here; no native/synthetic submit event is dispatched.
+    setSubmitted(true);
+    fireTracking();
   };
 
   const cardBase = `bg-white rounded-2xl border ${
@@ -449,7 +443,7 @@ export function FormCard({
           type="email"
           required
           pattern={EMAIL_PATTERN}
-          title="Enter a valid email address (e.g. you@company.com)"
+          title={EMAIL_ERROR}
           autoComplete="email"
           placeholder="Work email"
           value={data.email}
@@ -475,10 +469,10 @@ export function FormCard({
           id={`${idPrefix}-phone`}
           name="phone"
           type="tel"
-          inputMode="numeric"
+          inputMode="tel"
           required
           pattern={PHONE_PATTERN}
-          title="Enter a valid 10-digit US phone number, e.g. (555) 123-4567"
+          title={PHONE_ERROR}
           autoComplete="tel"
           placeholder="Phone (10 digits)"
           value={data.phone}
@@ -610,7 +604,14 @@ export function FormCard({
       </button>
 
       <p className="text-center text-xs leading-relaxed text-[var(--color-muted)]">
-        No spam: we only use your details to scope and quote your project.
+        See how we handle your information in our{" "}
+        <Link
+          href="/privacy"
+          className="inline-block rounded-sm py-1 font-semibold text-[var(--color-text)] underline underline-offset-2 transition-colors hover:text-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2"
+        >
+          Privacy Policy
+        </Link>
+        .
       </p>
     </form>
   );
