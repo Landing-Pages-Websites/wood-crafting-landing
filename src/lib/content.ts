@@ -70,7 +70,7 @@ export const PRODUCTS = [
   {
     id: "reclaimed-beams",
     eyebrow: "Structural & feature timber",
-    title: "Reclaimed Beams",
+    title: "Reclaimed Barnwood Beams",
     image: "/images/beams-interior.jpg",
     imageAlt:
       "Reclaimed timber-frame beams spanning a vaulted great room interior",
@@ -80,7 +80,7 @@ export const PRODUCTS = [
   {
     id: "siding-paneling",
     eyebrow: "Exterior & interior cladding",
-    title: "Siding & Paneling",
+    title: "Antique Wood Siding & Paneling",
     image: "/images/siding-red-texture.jpg",
     imageAlt: "Authentic weathered red barn-board siding with original paint",
     body: "Weathered exterior siding and interior paneling with the original paint, patina, and saw texture intact: the surface you cannot fake with a stain or a wire brush. We supply authentic red, gray, and mixed-tone boards in runs consistent enough to clad a full elevation or wrap an interior feature wall, sorted for the color story your design calls for. Because the material is reclaimed, every board reads differently in raking light, giving finished walls the depth that manufactured products only imitate. Choose your processing level and milling profile, from raw as-found character to a cleaned, install-ready face, and we'll pull to quantity for the whole scope.",
